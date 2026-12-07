@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'org.aimos.haomamos'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'org.aimos.haomamos'
+        minSdk 26
+        targetSdk 34
+        versionCode 2
+        versionName '0.2.0-experimental-mos'
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    buildTypes { release { minifyEnabled false } }
+}
+
+dependencies {
+    // 中文 OCR：模型随 APK 打包，不需要运行时下载。
+    implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
+    // Google ML Kit 内置目标跟踪器：首次运行可能需要通过 Google Play 服务下载模型。
+    implementation 'com.google.mlkit:object-detection:17.0.2'
+}
