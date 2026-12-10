@@ -70,12 +70,18 @@ public final class CaptureService extends Service {
     private final AtomicBoolean busy=new AtomicBoolean(false);
     private final EventCorrelator correlator=new EventCorrelator();
     private final ObjectTrigger trigger=new ObjectTrigger();
+    private final SceneChangeTrigger sceneTrigger=new SceneChangeTrigger();
     private final PromptFilter promptFilter=new PromptFilter();
     private final MosScorer scorer=new MosScorer();
     private final Runnable scoreTicker=new Runnable(){
         @Override public void run(){
             if(!running || overlay==null)return;
             overlay.updateScore(scorer.snapshot(SystemClock.elapsedRealtime()),SystemClock.elapsedRealtime());
+            overlay.diagnostics("采集帧 "+frameCount+" | OCR提示 "+ocrPromptCount+" | 自动起点 "+(autoTrackCount+autoSceneCount)+
+                " (追踪"+autoTrackCount+"/画面"+autoSceneCount+") | 有效配对 "+matchCount+
+                (useAuto?"":" | 自动触发已关闭"));
+            if(useAuto && frameCount>15 && autoTrackCount+autoSceneCount==0 && manualCount==0 && !sceneTrigger.isReady())
+                overlay.status("自动触发等待画面稳定；将新物体移入镜头，避免持续晃动手机");
             ui.postDelayed(this,1200);
         }
     };
@@ -83,7 +89,8 @@ public final class CaptureService extends Service {
     private long lastFrameMs=0;
     private boolean useAuto=true;
     private int objBottomPct=60,ocrTopPct=35;
-    private int frameCount=0,ocrErrors=0,objectErrors=0;
+    private volatile int frameCount=0;
+    private int ocrErrors=0,objectErrors=0,ocrPromptCount=0,autoTrackCount=0,autoSceneCount=0,matchCount=0,manualCount=0;
 
     @Override public void onCreate(){super.onCreate();ui=new Handler(getMainLooper());}
     @Override public IBinder onBind(Intent i){return null;}
@@ -125,7 +132,7 @@ public final class CaptureService extends Service {
         ocr=TextRecognition.getClient(new ChineseTextRecognizerOptions.Builder().build());
         overlay=new OverlayPanel(this,()->{
             long now=SystemClock.elapsedRealtime();
-            if(correlator.begin("manual",now)){overlay.status("已手动标记目标时刻；等待新提示");logEvent("start","manual",now,now,-1,"","manual mark");}
+            if(correlator.begin("manual",now)){manualCount++;overlay.status("已手动标记目标时刻；等待新提示");logEvent("start","manual",now,now,-1,"","manual mark");}
             else overlay.status("当前事件尚未结束，请稍后标记");
         },this::stopSelf);
         overlay.show();
@@ -145,8 +152,8 @@ public final class CaptureService extends Service {
         virtualDisplay=projection.createVirtualDisplay("HaomaMosScreen",vw,vh,dm.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader.getSurface(),null,cameraHandler);
         running=true;
-        correlator.reset();trigger.reset();promptFilter.reset();scorer.reset();
-        frameCount=0;ocrErrors=0;objectErrors=0;lastFrameMs=0;
+        correlator.reset();trigger.reset();sceneTrigger.reset();promptFilter.reset();scorer.reset();
+        frameCount=0;ocrErrors=0;objectErrors=0;ocrPromptCount=0;autoTrackCount=0;autoSceneCount=0;matchCount=0;manualCount=0;lastFrameMs=0;
         ui.removeCallbacks(scoreTicker);ui.post(scoreTicker);
         logEvent("session_start","",SystemClock.elapsedRealtime(),0,-1,"","auto="+useAuto+";objBottom="+objBottomPct+";ocrTop="+ocrTopPct);
         overlay.status("正在采集 | 先等基线稳定，再放入目标");
@@ -195,10 +202,21 @@ public final class CaptureService extends Service {
         if(!running){screen.recycle();busy.set(false);return;}
         frameCount++;
         Bitmap objBmp=crop(screen,0.05f,0.12f,0.95f,objBottomPct/100f);
+        // Avoid including the guidance text area in visual-change trigger; otherwise a
+        // freshly displayed OCR prompt itself would look like a new scene event.
+        float sceneBottom=Math.min(objBottomPct/100f,ocrTopPct/100f-0.025f);
+        if(sceneBottom<0.165f)sceneBottom=0.28f;
+        Bitmap sceneBmp=useAuto?crop(screen,0.08f,0.13f,0.92f,sceneBottom):null;
         Bitmap ocrBmp=crop(screen,0.06f,ocrTopPct/100f,0.95f,0.85f);
         screen.recycle();
         // Sequential frame pipeline preserves the candidate-event-before-text matching order.
         if(!useAuto){objBmp.recycle();runOcr(ocrBmp,captureMs);return;}
+        // Camera-preview visual novelty is a weak fallback when ML Kit tracking IDs
+        // are unavailable or never produce a new stable object. It is NOT ground truth
+        // obstacle appearance, and requires a stable baseline.
+        final long sceneCandidate=sceneTrigger.observe(sceneBmp,captureMs);
+        sceneBmp.recycle();
+        final long[] trackedCandidate={-1L};
         detector.process(InputImage.fromBitmap(objBmp,0))
             .addOnSuccessListener(found->{
                 List<Integer> ids=new ArrayList<>();
@@ -206,18 +224,27 @@ public final class CaptureService extends Service {
                     Rect b=object.getBoundingBox();
                     if(b.width()*b.height()>=0.004*objBmp.getWidth()*objBmp.getHeight())ids.add(object.getTrackingId());
                 }
-                long entered=trigger.observe(ids,captureMs);
-                if(entered>=0 && correlator.begin("auto_candidate",entered)){
-                    overlay.status("已检测到新目标候选 | 等待文字提示");
-                    logEvent("start","auto_candidate",entered,entered,-1,"","new stable tracking ID, not ground truth");
-                }
+                trackedCandidate[0]=trigger.observe(ids,captureMs);
             })
             .addOnFailureListener(error->{
                 objectErrors++;
                 if(objectErrors<=3)overlay.status("目标检测不可用（需检查 ML Kit 模型/网络），可手动标记");
                 Log.w(TAG,"object detector error",error);
             })
-            .addOnCompleteListener(task->{objBmp.recycle();runOcr(ocrBmp,captureMs);});
+            .addOnCompleteListener(task->{
+                long onset=trackedCandidate[0]>=0?trackedCandidate[0]:sceneCandidate;
+                String source=trackedCandidate[0]>=0?"auto_candidate":"scene_change_proxy";
+                if(onset>=0 && correlator.begin(source,onset)){
+                    if(trackedCandidate[0]>=0)autoTrackCount++; else autoSceneCount++;
+                    overlay.status(trackedCandidate[0]>=0?
+                        "自动识别到新追踪目标；等待文字提示":
+                        "自动检测到场景变化（代理事件）；等待文字提示");
+                    logEvent("start",source,onset,onset,-1,"",
+                        trackedCandidate[0]>=0?"new stable tracking ID, unverified object":
+                        "preview visual change proxy, NOT confirmed obstacle; motion may false-trigger");
+                }
+                objBmp.recycle();runOcr(ocrBmp,captureMs);
+            });
     }
     private void runOcr(Bitmap bitmap,long captureMs){
         if(!running){bitmap.recycle();busy.set(false);return;}
@@ -228,6 +255,7 @@ public final class CaptureService extends Service {
                     for(Text.Line line:block.getLines())lines.add(line.getText());
                 List<String> newPrompts=promptFilter.ingest(lines,captureMs);
                 for(String value:newPrompts){
+                    ocrPromptCount++;
                     overlay.prompt(value);
                     logEvent("prompt","ocr",captureMs,captureMs,-1,value,"new OCR guidance text; unverified semantics");
                     EventCorrelator.Event match=correlator.onPrompt(value,captureMs);
@@ -242,6 +270,7 @@ public final class CaptureService extends Service {
                                 updated=scorer.snapshot(captureMs);
                                 overlay.updateScore(updated,SystemClock.elapsedRealtime());
                             }
+                            matchCount++;
                             overlay.matched(delay,match.source);
                             logEvent("candidate_match",match.source,match.startMs,match.endMs,delay,value,
                                 "weak temporal pairing; experimental latency-only MOS; not semantically verified",updated);

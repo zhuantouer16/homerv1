@@ -56,13 +56,13 @@ public final class MainActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setPadding(dp(18),dp(18),dp(18),dp(22));root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.rgb(247,249,252));scroll.addView(root);
         TextView title=text("好马 · AI MOS 实时测试助手",24,Color.rgb(35,59,100));title.setTypeface(null,Typeface.BOLD);root.addView(title);
-        root.addView(text("方案 A · 安卓试验版 v0.2\n屏幕实时显示候选时延和实验性 AI MOS（1–5 分）。仅在出现有效配对事件时更新分数，不是经过主观校准的 AI MOS。",14,Color.DKGRAY));
+        root.addView(text("方案 A · 安卓试验版 v0.3\n屏幕实时显示候选时延和实验性 AI MOS（1–5 分）。仅在出现有效配对事件时更新分数，不是经过主观校准的 AI MOS。",14,Color.DKGRAY));
         status=text("尚未启动采集",16,Color.rgb(9,105,84));root.addView(status);
         button("① 授予悬浮窗权限",root,v->{Intent i=new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:"+getPackageName()));startActivity(i);});
         button("② 开始测试 / 请求录屏授权",root,v->startCapture());
         button("停止测试",root,v->{Intent i=new Intent(this,CaptureService.class);i.setAction(CaptureService.ACTION_STOP);startService(i);status.setText("已请求停止");});
         button("导出含实验 MOS 的 CSV",root,v->exportCsv());
-        autoSwitch=new CheckBox(this);autoSwitch.setText("允许自动‘新目标’候选检测（实验性；易受镜头运动影响）");
+        autoSwitch=new CheckBox(this);autoSwitch.setText("允许自动目标追踪 + 场景变化候选检测（实验性；需先稳定画面）");
         autoSwitch.setChecked(preferences.getBoolean("auto",true));root.addView(autoSwitch);
         root.addView(text("检测区域：按照手机屏幕高度百分比配置。识别区域建议避开顶部 MOS 悬浮窗及底部按钮区域。摄像头预览在好马不同版本可能发生变化。",13,Color.DKGRAY));
         objectLabel=text("目标检测区域下边界",14,Color.BLACK);root.addView(objectLabel);
@@ -79,7 +79,7 @@ public final class MainActivity extends Activity {
         });
         objectLabel.setText("目标检测区域：屏幕高度 12% - "+(objectSeek.getProgress()+15)+"%");
         ocrLabel.setText("文字识别区域：屏幕高度 "+(ocrSeek.getProgress()+20)+"% - 85%");
-        root.addView(text("重要：\n• Android 14+ 录屏授权请选择“整个屏幕”，不要仅共享此助手应用。\n• 启动后手动打开好马出行模式；保持录屏状态。\n• 悬浮窗有“手动标记目标出现”按钮，可用于验证流程。\n• 若好马使用安全画面阻止截屏，OCR/目标检测可能无法工作。\n• 实验 AI MOS 基于真实候选时延的规定映射：近10分钟至多20次，70%中位数分+30%P90分。无法证明识别正确或漏报情况，非正式 MOS。\n• 测量事件到来时才更新分数；无事件时不随机变化，超过10分钟无有效样本将显示 --。\n• 所有帧仅在手机内存中处理，不上传视频；CSV 由你主动导出。\n• 请在安全的室内环境测试，勿在真实交通环境依赖本工具判断障碍物。",13,Color.rgb(92,94,102)));
+        root.addView(text("重要：\n• Android 14+ 录屏授权请选择“整个屏幕”，不要仅共享此助手应用。\n• 启动后手动打开好马出行模式；保持录屏状态。\n• 自动追踪目标失败时，会尝试从相对稳定的摄像头预览中发现画面变化；持续移动镜头时无法可靠定义障碍物出现时刻。\n• 悬浮窗新增采集帧、OCR提示、自动起点及成功配对诊断计数；“手动标记目标出现”仅用于验证流程。\n• 若好马使用安全画面阻止截屏，OCR/目标检测可能无法工作。\n• 实验 AI MOS 基于真实候选时延的规定映射：近10分钟至多20次，70%中位数分+30%P90分。无法证明识别正确或漏报情况，非正式 MOS。\n• 测量事件到来时才更新分数；无事件时不随机变化，超过10分钟无有效样本将显示 --。\n• 所有帧仅在手机内存中处理，不上传视频；CSV 由你主动导出。\n• 请在安全的室内环境测试，勿在真实交通环境依赖本工具判断障碍物。",13,Color.rgb(92,94,102)));
         setContentView(scroll);
     }
     private void startCapture(){

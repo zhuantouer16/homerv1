@@ -19,7 +19,7 @@ public final class OverlayPanel {
     private final WindowManager wm;
     private final WindowManager.LayoutParams lp;
     private final LinearLayout frame,details;
-    private final TextView latency,mos,status,prompt,scoreInfo,miniMos;
+    private final TextView latency,mos,status,prompt,scoreInfo,miniMos,diagnostics;
     private final ChartView chart;
     private final Context context;
     private boolean attached=false;
@@ -65,6 +65,7 @@ public final class OverlayPanel {
         mos=txt("--",27,0xffff7587);mos.setTypeface(null,Typeface.BOLD);mosRow.addView(mos);
         scoreInfo=txt("等待有效测量事件 · MOS 暂不可用",12,0xffbed1df);details.addView(scoreInfo);
         status=txt("等待开启采集",12,0xffd5e0f4);details.addView(status);
+        diagnostics=txt("采集帧 0 | OCR提示 0 | 自动起点 0 | 有效配对 0",11,0xff80d7cc);details.addView(diagnostics);
         prompt=txt("尚无文字提示",12,0xffabb6c8);details.addView(prompt);
         LinearLayout buttons=new LinearLayout(c);details.addView(buttons);
         Button mark=btn("标记目标出现");buttons.addView(mark,new LinearLayout.LayoutParams(0,dp(40),1));
@@ -79,10 +80,11 @@ public final class OverlayPanel {
     public void show(){if(!attached){wm.addView(frame,lp);attached=true;}}
     public void close(){if(attached){wm.removeViewImmediate(frame);attached=false;}}
     public void status(String s){status.setText(s);}
+    public void diagnostics(String s){diagnostics.setText(s);}
     public void prompt(String s){prompt.setText(s.length()>54?s.substring(0,54)+"…":s);}
     public void matched(long time,String source){
         latency.setText(time+" ms");chart.add(time);
-        status.setText("已匹配："+("manual".equals(source)?"手动起点":"自动候选起点"));
+        status.setText("已匹配："+("manual".equals(source)?"手动起点":("scene_change_proxy".equals(source)?"画面变化代理起点":"自动目标候选起点")));
     }
     /** Called on main/UI thread whenever new measurement arrives or every 1.2 seconds. */
     public void updateScore(MosScorer.Snapshot s,long nowElapsedMs){
